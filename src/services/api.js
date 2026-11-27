@@ -1,6 +1,6 @@
 import { supabase, isConfigured } from '../lib/supabase';
 import telegram from './telegram';
-import { writeCloudSheet } from './sheetSync';
+import { writeCloudSheet, readCloudSheets, readCloudSheet, readCloudSheetCounts } from './sheetSync';
 
 // ==========================================
 // API Service - Supabase only for business data
@@ -1005,14 +1005,7 @@ export const employeeActionsAPI = {
 
 export const sheetsAPI = {
     async getSheetRecords(sheetId) {
-        if (!isConfigured) throw new Error('قاعدة البيانات غير متصلة');
-        const { data, error } = await supabase
-            .from('custom_sheets_data')
-            .select('records')
-            .eq('sheet_id', sheetId)
-            .maybeSingle();
-        if (error) throw error;
-        return Array.isArray(data?.records) ? data.records : [];
+        return readCloudSheet(sheetId);
     },
 
     async saveSheetRecords(sheetId, records) {
@@ -1020,25 +1013,11 @@ export const sheetsAPI = {
     },
 
     async getAllSheetsData() {
-        if (!isConfigured) throw new Error('قاعدة البيانات غير متصلة');
-        const { data, error } = await supabase.from('custom_sheets_data').select('*');
-        if (error) throw error;
-        const map = {};
-        if (Array.isArray(data)) {
-            data.forEach(row => {
-                if (row.sheet_id && Array.isArray(row.records)) {
-                    map[row.sheet_id] = row.records;
-                }
-            });
-        }
-        return map;
+        return readCloudSheets();
     },
 
     async getAllSheetCounts() {
-        const sheets = await this.getAllSheetsData();
-        return Object.fromEntries(
-            Object.entries(sheets).map(([id, records]) => [id, Array.isArray(records) ? records.length : 0])
-        );
+        return readCloudSheetCounts();
     },
 
     async getSheetsConfig() {

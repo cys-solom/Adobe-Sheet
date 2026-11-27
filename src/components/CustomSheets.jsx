@@ -305,7 +305,9 @@ export default function CustomSheets({ activeSheetId, setActiveSheetId }) {
         && (user?.role === 'admin' || hasPermission('merchant_data') || hasPermission('sheet_merchant_data'));
 
     // Current active sheet
+    const currentSheetIdRef = useRef(null);
     const currentSheetId = activeSheetId || 'client_data';
+    currentSheetIdRef.current = currentSheetId;
     const isOfferDone = record => currentSheetId === 'account_data' && getAccountCategory(record) === 'adobe'
         ? accountOfferState(record).done : Boolean(record.offerActivated);
     const getAccountReminder = record => currentSheetId === 'reminders_data'
@@ -328,6 +330,9 @@ export default function CustomSheets({ activeSheetId, setActiveSheetId }) {
     const [searchTerm, setSearchTerm] = useState('');
     const [showAddModal, setShowAddModal] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    // Saves run in the background one after another so the form can close immediately
+    // and two quick saves can never finish out of order.
+    const saveChainRef = useRef(Promise.resolve());
     const [showBulkModal, setShowBulkModal] = useState(false);
     const [showRenameModal, setShowRenameModal] = useState(false);
     const [renameValue, setRenameValue] = useState('');
@@ -636,7 +641,7 @@ export default function CustomSheets({ activeSheetId, setActiveSheetId }) {
                     visibleRecords = syncedAccounts.map((r, i) => sanitizeRecord(r, i)).filter(Boolean);
                 }
             }
-            setRecords(visibleRecords);
+            if (currentSheetIdRef.current === currentSheetId) setRecords(visibleRecords);
             refreshAllCounts();
             if (currentSheetId === 'account_data') {
                 refreshAvailableAccounts();
@@ -1001,6 +1006,10 @@ export default function CustomSheets({ activeSheetId, setActiveSheetId }) {
                 return;
             }
         }
+        const sheetIdAtSubmit = currentSheetId;
+        let persist;
+        let optimisticRecords;
+        let successMessage;
         if (editingRecord) {
             // Edit existing
             const updated = records.map(item => {
@@ -1013,8 +1022,9 @@ export default function CustomSheets({ activeSheetId, setActiveSheetId }) {
                 }
                 return item;
             });
-            if (!await saveRecords(updated)) return;
-            showToast('تم تعديل البيانات بنجاح ✓', 'success');
+            optimisticRecords = updated;
+            persist = () => saveRecords(updated);
+            successMessage = 'تم تعديل البيانات بنجاح ✓';
         } else {
             // Add new
             const newRecord = {
@@ -1025,16 +1035,40 @@ export default function CustomSheets({ activeSheetId, setActiveSheetId }) {
             };
             if ((currentSheetId === 'client_data' || currentSheetId === 'merchant_data') && accountEntryMode === 'available') {
                 const selectedAcc = findSelectedAvailableAccount();
-                await sellCloudAccount(newRecord, selectedAcc?.id, currentSheetId);
+                optimisticRecords = [newRecord, ...records];
+                persist = async () => { await sellCloudAccount(newRecord, selectedAcc?.id, sheetIdAtSubmit); return true; };
             } else if (currentSheetId === 'account_data') {
                 const sheets = await readCloudSheets();
                 const key = formData.email.trim().toLowerCase();
                 const duplicate = hasAccountEmail(sheets.account_data || [], key);
                 if (duplicate) { showToast('الإيميل مسجل بالفعل. استخدم تعديل الحساب للحفاظ على بياناته', 'warning'); return; }
-                if (!await saveRecords([{ ...newRecord, email: formData.email.trim() }, ...(sheets.account_data || [])])) return;
-            } else if (!await saveRecords([newRecord, ...records])) return;
-            showToast('تم إضافة السجل الجديد بنجاح ✓', 'success');
+                const list = [{ ...newRecord, email: formData.email.trim() }, ...(sheets.account_data || [])];
+                optimisticRecords = list;
+                persist = () => saveRecords(list);
+            } else {
+                const list = [newRecord, ...records];
+                optimisticRecords = list;
+                persist = () => saveRecords(list);
+            }
+            successMessage = 'تم إضافة السجل الجديد بنجاح ✓';
         }
+
+        // Show the change right away; the upload continues in the background.
+        setRecords(optimisticRecords.map((r, i) => sanitizeRecord(r, i)).filter(Boolean));
+        saveChainRef.current = saveChainRef.current
+            .then(persist)
+            .then(ok => {
+                if (ok === false) throw new Error('save failed');
+                showToast(successMessage, 'success');
+            })
+            .catch(err => {
+                console.error('Error saving record/sale:', err);
+                if (err?.message !== 'save failed') {
+                    showToast('تعذر حفظ البيانات: ' + (err?.message || 'تأكد من اتصال قاعدة البيانات'), 'error');
+                }
+                // Undo the optimistic row by reloading what is really saved.
+                if (currentSheetIdRef.current === sheetIdAtSubmit) loadCurrentSheetData();
+            });
 
         setShowAddModal(false);
         setEditingRecord(null);

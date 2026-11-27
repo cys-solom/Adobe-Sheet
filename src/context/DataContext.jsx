@@ -51,9 +51,7 @@ const REALTIME_TABLES = [
     'customers',
     'inventory_sections',
     'problems',
-    'users',
-    'custom_sheets_data',
-    'custom_sheets_config'
+    'users'
 ];
 
 export const DataProvider = ({ children }) => {

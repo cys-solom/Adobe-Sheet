@@ -43,3 +43,6 @@ vite.config.js.timestamp*
 
 # lock files (optional — remove this line if you want to commit package-lock.json)
 # package-lock.json
+
+# Local data backups (contain account credentials)
+backups/
